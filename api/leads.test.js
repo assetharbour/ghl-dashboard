@@ -24,11 +24,19 @@ const LOCKS = [
 
 let sheets
 let requests
+let batchError
 
 vi.mock('google-auth-library', () => ({
   GoogleAuth: class {
     async request({ url }) {
       requests.push(url)
+      if (url.includes('/values:batchGet?')) {
+        if (batchError) throw batchError
+        const tabs = new URL(url).searchParams.getAll('ranges')
+        const missing = tabs.find((tab) => !(tab in sheets) || sheets[tab] instanceof Error)
+        if (missing) throw sheets[missing] instanceof Error ? sheets[missing] : new Error(`Unable to parse range: ${missing}`)
+        return { data: { valueRanges: tabs.map((tab) => ({ range: tab, values: sheets[tab] })) } }
+      }
       const tab = decodeURIComponent(url.split('/values/')[1])
       if (!(tab in sheets)) throw new Error(`Unable to parse range: ${tab}`)
       if (sheets[tab] instanceof Error) throw sheets[tab]
@@ -56,6 +64,7 @@ async function call(headers = { authorization: basic(USER, PASS) }, method = 'GE
 beforeEach(() => {
   vi.resetModules()
   requests = []
+  batchError = null
   sheets = { Leads: LEADS, Sync_Log: LOG, Appointments: APPTS, Flags: [['flag_id'], ['f1']], Field_Locks: LOCKS, Call_Evidence: EVIDENCE, Call_Activity: ACTIVITY, Lead_Speed: SPEED }
   process.env.DASHBOARD_AUTH_USER = USER
   process.env.DASHBOARD_AUTH_PASS = PASS
@@ -156,7 +165,7 @@ describe('resilience', () => {
     expect(first.headers['X-Leads-Cache']).toBe('miss')
     expect(second.headers['X-Leads-Cache']).toBe('hit')
     expect(requests.length).toBe(reads)
-    expect(reads).toBe(8)
+    expect(reads).toBe(1)                                   // one batchGet for all eight tabs
   })
 
   it('fails with 502 when Google is down and nothing is cached', async () => {
@@ -180,5 +189,31 @@ describe('resilience', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('one Google request per refresh', () => {
+  it('reads every tab with a single batchGet', async () => {
+    const r = await call()
+    expect(r.code).toBe(200)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toContain('/values:batchGet?')
+    expect(r.body.callActivity).toEqual(ACTIVITY)
+  })
+
+  it('falls back to one read per tab when an optional tab is missing', async () => {
+    delete sheets.Lead_Speed
+    const r = await call()
+    expect(r.code).toBe(200)
+    expect(r.body.leadSpeed).toEqual([])
+    expect(r.body.appointments).toEqual(APPTS)
+    expect(requests.length).toBe(9)
+  })
+
+  it('does not retry tab by tab when Google says the quota is used up', async () => {
+    batchError = Object.assign(new Error('Quota exceeded'), { response: { status: 429 } })
+    const r = await call()
+    expect(r.code).toBe(502)
+    expect(requests).toHaveLength(1)
   })
 })
