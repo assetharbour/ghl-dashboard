@@ -25,14 +25,16 @@ let auth
 let cache = { at: 0, body: null }
 let inflight = null
 
+function google() {
+  auth ??= new GoogleAuth({
+    credentials: JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON),
+    scopes: [SCOPE],
+  })
+  return auth
+}
+
 async function readTab(sheetId, tab) {
-  if (!auth) {
-    auth = new GoogleAuth({
-      credentials: JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON),
-      scopes: [SCOPE],
-    })
-  }
-  const res = await auth.request({
+  const res = await google().request({
     url: `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(tab)}`,
   })
   return res.data.values || []
@@ -56,18 +58,36 @@ function dropColumns(values) {
   return values.map((row) => row.filter((_, i) => keep[i] !== false))
 }
 
+// Every tab the dashboard needs, in one Google request. Google allows about 60 reads a minute and the sync shares
+// the same account, so one batchGet instead of eight separate reads matters.
+const REQUIRED_TABS = ['Leads', 'Sync_Log']
+const OPTIONAL_TABS = ['Appointments', 'Flags', 'Field_Locks', 'Call_Evidence', 'Call_Activity', 'Lead_Speed']
+
+async function readAll(sheetId) {
+  const tabs = [...REQUIRED_TABS, ...OPTIONAL_TABS]
+  try {
+    const query = tabs.map((tab) => `ranges=${encodeURIComponent(tab)}`).join('&')
+    const res = await google().request({
+      url: `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values:batchGet?${query}`,
+    })
+    const ranges = res.data.valueRanges || []
+    if (ranges.length === tabs.length) return ranges.map((r) => r.values || [])
+    console.warn(`batch read returned ${ranges.length} of ${tabs.length} tabs; reading them one by one`)
+  } catch (err) {
+    // Out of quota: reading the tabs one by one would only make it worse.
+    if (err?.response?.status === 429) throw err
+    // A missing optional tab fails the whole batch (Google: "Unable to parse range"), so fall back to one read per tab.
+    console.warn('batch read failed, reading tabs one by one:', err?.message || err)
+  }
+  return Promise.all([
+    ...REQUIRED_TABS.map((tab) => readTab(sheetId, tab)),
+    ...OPTIONAL_TABS.map((tab) => readOptionalTab(sheetId, tab)),
+  ])
+}
+
 async function load() {
   const sheetId = process.env.GOOGLE_SHEET_ID
-  const [leads, log, appointments, flags, locks, callEvidence, callActivity, leadSpeed] = await Promise.all([
-    readTab(sheetId, 'Leads'),
-    readTab(sheetId, 'Sync_Log'),
-    readOptionalTab(sheetId, 'Appointments'),
-    readOptionalTab(sheetId, 'Flags'),
-    readOptionalTab(sheetId, 'Field_Locks'),
-    readOptionalTab(sheetId, 'Call_Evidence'),
-    readOptionalTab(sheetId, 'Call_Activity'),
-    readOptionalTab(sheetId, 'Lead_Speed'),
-  ])
+  const [leads, log, appointments, flags, locks, callEvidence, callActivity, leadSpeed] = await readAll(sheetId)
   // The dashboard only needs the newest Sync_Log row (for "Updated X min ago").
   return {
     leads: dropColumns(leads),
