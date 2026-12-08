@@ -3,7 +3,7 @@ import { Printer } from 'lucide-react'
 import DataTable from './DataTable'
 import { fmtInt, fmtDate, displayValue } from '../lib/format'
 import { ADMIN_FILTER_PROPS } from '../lib/metrics'
-import { annualReviewsForMonth, reviewMonths, ercList, bandCounts, BAND_LABEL, nameOrBlank } from '../lib/clientCalls'
+import { annualReviewsForMonth, reviewMonths, ercList, bandCounts, matchesStatus, BAND_LABEL, nameOrBlank } from '../lib/clientCalls'
 import { printList } from '../lib/print'
 
 const BAND_CLASS = {
@@ -57,17 +57,33 @@ const byAdvisor = (advisor) => (r) => !advisor || nameOrBlank(r.advisor_name) ==
 
 const stageText = (r) => (r.__completedWithUs ? 'Completed with us' : displayValue(r.pipeline_stage))
 
+const STATUS_OPTIONS = [
+  { value: 'live', label: 'Hide lost and abandoned' },
+  { value: 'closed', label: 'Lost and abandoned only' },
+]
+const STATUS_SUBTITLE = { '': '', live: 'lost and abandoned hidden', closed: 'lost and abandoned only' }
+
+const STATUS_COLUMNS = [
+  { key: '__status', label: 'Status' },
+  { key: '__otherCase', label: 'Other open case' },
+]
+const STATUS_PRINT_COLUMNS = [
+  { label: 'Status', value: (r) => r.__status },
+  { label: 'Other open case', value: (r) => r.__otherCase },
+]
+
 export function AnnualReviewCalls({ allRows, now }) {
   const months = useMemo(() => reviewMonths(now, 24), [now])
   const [monthKey, setMonthKey] = useState(months[0].key)
   const [advisor, setAdvisor] = useState('')
   const [scope, setScope] = useState('all')
+  const [status, setStatus] = useState('')
   const month = months.find((m) => m.key === monthKey) ?? months[0]
 
   const all = useMemo(() => annualReviewsForMonth(allRows, month.year, month.month), [allRows, month])
   const list = useMemo(
-    () => all.filter(byAdvisor(advisor)).filter((r) => scope === 'all' || r.__completedWithUs),
-    [all, advisor, scope]
+    () => all.filter(byAdvisor(advisor)).filter((r) => scope === 'all' || r.__completedWithUs).filter((r) => matchesStatus(r, status)),
+    [all, advisor, scope, status]
   )
   const finals = list.filter((r) => r.__finalCall).length
 
@@ -84,6 +100,7 @@ export function AnnualReviewCalls({ allRows, now }) {
       rawForCsv: (r) => (r.__finalCall ? 'Final call: product ends' : `${r.__callsLeft} calls left`),
     },
     { key: '__stage', label: 'Case', render: stageText, rawForCsv: stageText, sortValue: stageText },
+    ...STATUS_COLUMNS,
     { key: 'mortgage_case_type', label: 'Case type' },
     { key: '__otherCases', label: 'Other cases due', render: (r) => (r.__otherCases ? `+${r.__otherCases}` : ''), rawForCsv: (r) => r.__otherCases || '' },
   ]
@@ -91,7 +108,7 @@ export function AnnualReviewCalls({ allRows, now }) {
   const print = () =>
     printList({
       title: `Annual review calls: ${month.label}`,
-      subtitle: [advisor || 'All advisors', scope === 'all' ? 'all cases with a product end date' : 'cases completed with us'].join(' · '),
+      subtitle: [advisor || 'All advisors', scope === 'all' ? 'all cases with a product end date' : 'cases completed with us', STATUS_SUBTITLE[status]].filter(Boolean).join(' · '),
       columns: [
         { label: 'Call due', value: (r) => fmtDate(r.__due) },
         { label: 'Client', value: (r) => nameOrBlank(r.client_name) },
@@ -100,6 +117,7 @@ export function AnnualReviewCalls({ allRows, now }) {
         { label: 'Product end (ERC)', value: (r) => fmtDate(r.__productEnd) },
         { label: 'Review', value: (r) => (r.__finalCall ? 'FINAL CALL: product ends' : `${r.__callsLeft} calls left`), banded: true },
         { label: 'Case', value: stageText },
+        ...STATUS_PRINT_COLUMNS,
         { label: 'Called / notes', value: () => '' },
       ],
       rows: list,
@@ -129,6 +147,7 @@ export function AnnualReviewCalls({ allRows, now }) {
               { value: 'completed', label: 'Completed with us' },
             ]}
           />
+          <Select label="Status" value={status} onChange={setStatus} options={STATUS_OPTIONS} allLabel="All" />
           <PrintButton onClick={print} disabled={!list.length} />
         </div>
       </div>
@@ -158,10 +177,11 @@ export function AnnualReviewCalls({ allRows, now }) {
 export function ErcListToYearEnd({ allRows, now, untilYear = 2027 }) {
   const [advisor, setAdvisor] = useState('')
   const [scope, setScope] = useState('all')
+  const [status, setStatus] = useState('')
   const all = useMemo(() => ercList(allRows, now, untilYear), [allRows, now, untilYear])
   const list = useMemo(
-    () => all.filter(byAdvisor(advisor)).filter((r) => scope === 'all' || r.__completedWithUs),
-    [all, advisor, scope]
+    () => all.filter(byAdvisor(advisor)).filter((r) => scope === 'all' || r.__completedWithUs).filter((r) => matchesStatus(r, status)),
+    [all, advisor, scope, status]
   )
   const counts = bandCounts(list)
   const monthOf = (r) => new Date(r.__endTime).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
@@ -181,12 +201,13 @@ export function ErcListToYearEnd({ allRows, now, untilYear = 2027 }) {
     { key: 'admin', label: 'Admin' },
     { key: 'mortgage_case_type', label: 'Case type' },
     { key: '__stage', label: 'Case', render: stageText, rawForCsv: stageText, sortValue: stageText },
+    ...STATUS_COLUMNS,
   ]
 
   const print = () =>
     printList({
       title: `ERC list: product ends to 31 December ${untilYear}`,
-      subtitle: [advisor || 'All advisors', scope === 'all' ? 'all cases' : 'cases completed with us'].join(' · '),
+      subtitle: [advisor || 'All advisors', scope === 'all' ? 'all cases' : 'cases completed with us', STATUS_SUBTITLE[status]].filter(Boolean).join(' · '),
       legend: ['pink', 'amber', 'green'].map((b) => ({ band: b, label: `${BAND_LABEL[b]} (${counts[b]})` })),
       columns: [
         { label: 'Product end (ERC)', value: (r) => fmtDate(r.__productEnd), banded: true },
@@ -197,6 +218,7 @@ export function ErcListToYearEnd({ allRows, now, untilYear = 2027 }) {
         { label: 'Admin', value: (r) => nameOrBlank(r.admin) },
         { label: 'Case type', value: (r) => nameOrBlank(r.mortgage_case_type) },
         { label: 'Case', value: stageText },
+        ...STATUS_PRINT_COLUMNS,
         { label: 'Notes', value: () => '' },
       ],
       rows: list,
@@ -226,6 +248,7 @@ export function ErcListToYearEnd({ allRows, now, untilYear = 2027 }) {
               { value: 'completed', label: 'Completed with us' },
             ]}
           />
+          <Select label="Status" value={status} onChange={setStatus} options={STATUS_OPTIONS} allLabel="All" />
           <PrintButton onClick={print} disabled={!list.length} />
         </div>
       </div>

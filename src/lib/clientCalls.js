@@ -16,6 +16,58 @@ function contactKey(r) {
   return id || `opp:${r.opportunity_id ?? r.client_name ?? ''}`
 }
 
+const STATUS_LABEL = { open: 'Open', won: 'Won', lost: 'Lost', abandoned: 'Abandoned' }
+const statusOf = (r) => String(r.case_status ?? '').trim().toLowerCase()
+
+export const statusLabel = (r) => STATUS_LABEL[statusOf(r)] ?? ''
+
+// "Jane A Doe - Remo" and "Jane Doe" are treated as the same name: case suffix and single initials dropped.
+function nameKey(r) {
+  const words = String(r.client_name ?? '')
+    .split(' - ')[0]
+    .toLowerCase()
+    .split(/[^\p{L}'-]+/u)
+    .filter((w) => w.length > 1)
+  return words.length > 1 ? words.join(' ') : ''
+}
+
+// The same client often has more than one case, and the one carrying the product end date is not always the one
+// being worked. Returns a lookup giving the stage of the client's most recently moved other open case. Some clients
+// exist twice in GHL, so a name match on a second contact record is shown too, and labelled for checking.
+export function otherOpenCases(allRows) {
+  const moved = (r) => String(r.last_stage_change_at || r.created_date || '')
+  const open = allRows.filter((r) => statusOf(r) === 'open').sort((a, b) => moved(b).localeCompare(moved(a)))
+  const group = (keyOf) => {
+    const map = new Map()
+    for (const r of open) {
+      const key = keyOf(r)
+      if (!key) continue
+      if (!map.has(key)) map.set(key, [])
+      map.get(key).push(r)
+    }
+    return map
+  }
+  const byContact = group(contactKey)
+  const byName = group(nameKey)
+  const describe = (cases) => {
+    const stage = String(cases[0].pipeline_stage ?? '').trim() || 'No stage'
+    return cases.length > 1 ? `${stage} (+${cases.length - 1})` : stage
+  }
+  return (row) => {
+    const others = (byContact.get(contactKey(row)) ?? []).filter((r) => r.opportunity_id !== row.opportunity_id)
+    if (others.length) return describe(others)
+    const sameName = (byName.get(nameKey(row)) ?? []).filter((r) => contactKey(r) !== contactKey(row))
+    return sameName.length ? `${describe(sameName)} (second contact record)` : ''
+  }
+}
+
+// 'live' drops lost and abandoned cases, unless the client has another case still open.
+export function matchesStatus(row, filter) {
+  if (!filter) return true
+  const closed = ['lost', 'abandoned'].includes(statusOf(row))
+  return filter === 'closed' ? closed : !closed || Boolean(row.__otherCase)
+}
+
 // Same colour rule as the Product Roll-off table: pink within 30 days, amber within 90, green beyond.
 export function ercBand(date, now = new Date()) {
   const d = parseDate(date)
@@ -47,6 +99,7 @@ export function reviewMonths(now = new Date(), count = 24) {
 // client with more than one case due that month is listed once, on the earliest call, with the other cases noted.
 // Calls already past in the current month stay on the list for that month so the team can see what was missed.
 export function annualReviewsForMonth(allRows, year, month) {
+  const otherCase = otherOpenCases(allRows)
   const byContact = new Map()
   for (const r of allRows) {
     const end = parseDate(productEndDate(r))
@@ -68,6 +121,8 @@ export function annualReviewsForMonth(allRows, year, month) {
       __callsLeft: callsLeft,
       __finalCall: callsLeft === 1,
       __completedWithUs: isCompleted(r),
+      __status: statusLabel(r),
+      __otherCase: otherCase(r),
       __otherCases: 0,
     }
     const key = contactKey(r)
@@ -83,6 +138,7 @@ export function annualReviewsForMonth(allRows, year, month) {
 export function ercList(allRows, now = new Date(), untilYear = 2027) {
   const from = startOfDay(now).getTime()
   const to = new Date(untilYear + 1, 0, 1).getTime()
+  const otherCase = otherOpenCases(allRows)
   return allRows
     .map((r) => {
       const end = parseDate(productEndDate(r))
@@ -96,6 +152,8 @@ export function ercList(allRows, now = new Date(), untilYear = 2027) {
         __daysLeft: Math.round((t - from) / DAY),
         __band: ercBand(end, now),
         __completedWithUs: isCompleted(r),
+        __status: statusLabel(r),
+        __otherCase: otherCase(r),
       }
     })
     .filter(Boolean)
