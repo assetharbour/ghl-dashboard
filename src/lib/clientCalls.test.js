@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { annualReviewsForMonth, reviewMonths, ercList, ercBand, bandCounts } from './clientCalls'
+import { annualReviewsForMonth, reviewMonths, ercList, ercBand, bandCounts, matchesStatus } from './clientCalls'
 import { printableHtml, escapeHtml } from './print'
 
 const NOW = new Date(2026, 10, 20) // 20 Nov 2026
@@ -89,5 +89,41 @@ describe('printable list', () => {
     expect(html.match(/class="group"/g)).toHaveLength(1)
     expect(html).toContain('Within 30 days (1)')
     expect(html).toContain('2 rows')
+  })
+})
+
+describe('current status on the call lists', () => {
+  const rows = [
+    { contact_id: 'a', opportunity_id: '1', client_name: 'Ann', erc_date: '2027-02-28', case_status: 'open', pipeline_stage: 'Appointment Booked', created_date: '2026-10-02' },
+    { contact_id: 'a', opportunity_id: '2', client_name: 'Ann', case_status: 'open', pipeline_stage: 'Offer Issued', created_date: '2026-10-30' },
+    { contact_id: 'b', opportunity_id: '3', client_name: 'Bob', erc_date: '2027-03-01', case_status: 'lost', pipeline_stage: 'Lead Received' },
+    { contact_id: 'c', opportunity_id: '4', client_name: 'Cat', erc_date: '2027-04-01', case_status: 'abandoned', pipeline_stage: 'Lead Received' },
+    { contact_id: 'c', opportunity_id: '5', client_name: 'Cat', case_status: 'open', pipeline_stage: 'Docs Requested' },
+  ]
+  const list = ercList(rows, NOW, 2027)
+
+  it('shows the case status and the stage of another open case for the same client', () => {
+    expect(list.map((r) => [r.client_name, r.__status, r.__otherCase])).toEqual([
+      ['Ann', 'Open', 'Offer Issued'],
+      ['Bob', 'Lost', ''],
+      ['Cat', 'Abandoned', 'Docs Requested'],
+    ])
+    expect(annualReviewsForMonth(rows, 2027, 1)[0].__otherCase).toBe('Offer Issued')
+  })
+
+  it('finds an open case on a second contact record by name, and labels it', () => {
+    const dup = [
+      { contact_id: 'x', opportunity_id: '6', client_name: 'Dee J Moss - Remo', erc_date: '2027-05-01', case_status: 'lost' },
+      { contact_id: 'y', opportunity_id: '7', client_name: 'Dee Moss', case_status: 'open', pipeline_stage: 'Offer Issued' },
+      { contact_id: 'z', opportunity_id: '8', client_name: 'Dee', erc_date: '2027-06-01', case_status: 'open' },
+    ]
+    expect(ercList(dup, NOW, 2027).map((r) => r.__otherCase)).toEqual(['Offer Issued (second contact record)', ''])
+  })
+
+  it('hides lost and abandoned cases unless the client still has an open one', () => {
+    const names = (filter) => list.filter((r) => matchesStatus(r, filter)).map((r) => r.client_name)
+    expect(names('')).toEqual(['Ann', 'Bob', 'Cat'])
+    expect(names('live')).toEqual(['Ann', 'Cat'])
+    expect(names('closed')).toEqual(['Bob', 'Cat'])
   })
 })
