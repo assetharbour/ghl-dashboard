@@ -10,6 +10,7 @@ import {
   UserCheck,
   Flag,
   Trophy,
+  CalendarClock,
   X,
 } from 'lucide-react'
 import logo from '../assets/assetharbour-logo.png'
@@ -25,6 +26,7 @@ const NAV = [
   { to: '/sales', label: 'Sales Team', icon: UserCheck },
   { to: '/advisors', label: 'Advisor Performance', icon: TrendingUp },
   { to: '/cases', label: 'Case Management', icon: FolderOpen },
+  { to: '/offers', label: 'Offer Expiry', icon: CalendarClock },
   { to: '/gapping', label: 'Gapping', icon: ShieldAlert },
   { to: '/flags', label: 'Flags', icon: Flag },
 ]
