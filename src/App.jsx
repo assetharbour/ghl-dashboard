@@ -7,6 +7,7 @@ import Advisors from './pages/Advisors'
 import Calls from './pages/Calls'
 import Cases from './pages/Cases'
 import Gapping from './pages/Gapping'
+import OfferExpiry from './pages/OfferExpiry'
 import Sales from './pages/Sales'
 import Flags from './pages/Flags'
 import Leadership from './pages/Leadership'
@@ -27,6 +28,7 @@ const ROUTES = [
   { key: 'advisors', path: '/advisors', label: 'Advisor Performance', Component: Advisors },
   { key: 'calls', path: '/calls', label: 'Call Tracking', Component: Calls },
   { key: 'cases', path: '/cases', label: 'Case Management', Component: Cases },
+  { key: 'offers', path: '/offers', label: 'Offer Expiry', Component: OfferExpiry },
   { key: 'gapping', path: '/gapping', label: 'Gapping', Component: Gapping },
   { key: 'sales', path: '/sales', label: 'Sales Team', Component: Sales },
   { key: 'flags', path: '/flags', label: 'Flags', Component: Flags },

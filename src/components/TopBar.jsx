@@ -12,6 +12,7 @@ const TITLES = {
   '/advisors': 'Advisor Performance',
   '/calls': 'Call Tracking',
   '/cases': 'Case Management',
+  '/offers': 'Offer Expiry',
   '/gapping': 'Gapping',
   '/sales': 'Sales Team',
   '/flags': 'Flags',
@@ -21,6 +22,7 @@ const TITLES = {
 const DATE_BASIS = {
   '/sales': 'booked date or appointment date (choose on the page)',
   '/flags': 'date flagged',
+  '/offers': 'nothing: every open case with an offer expiry date is listed',
   '/leadership': 'lead created date (appointments by booked date)',
 }
 const DEFAULT_BASIS = 'lead created date'
