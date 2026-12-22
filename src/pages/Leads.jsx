@@ -113,6 +113,7 @@ export default function Leads() {
               { key: 'client_name', label: 'Client' },
               { key: 'lead_source', label: 'Lead Source' },
               { key: 'negotiator', label: 'Negotiator' },
+              { key: 'contact_source', label: 'Contact Source' },
               { key: 'advisor_name', label: 'Advisor' },
               { key: 'admin', label: 'Admin' },
               { key: 'pipeline_stage', label: 'Stage' },
